@@ -1,5 +1,5 @@
 // Ritar appikonen: fotot av torpet i en macOS-formad ruta med en väder-symbol.
-// Körs av build.sh: swift Icon/make-icon.swift Icon/torpet.jpg <ut.png>
+// Körs för hand: swift Icon/make-icon.swift Icon/torpet.jpg <ut.png> (fotot ligger inte i repot)
 import AppKit
 
 let args = CommandLine.arguments

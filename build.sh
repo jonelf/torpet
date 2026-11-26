@@ -8,15 +8,8 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/TorpetWeather "$APP/Contents/MacOS/TorpetWeather"
 
-# Appikon: fotot av torpet med en väder-symbol, se Icon/make-icon.swift.
-ICONSET=build/AppIcon.iconset
-rm -rf "$ICONSET" && mkdir -p "$ICONSET"
-swift Icon/make-icon.swift Icon/torpet.jpg build/icon-1024.png
-for s in 16 32 128 256 512; do
-  sips -z $s $s build/icon-1024.png --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
-  sips -z $((s*2)) $((s*2)) build/icon-1024.png --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
-done
-iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+# Appikon: färdiggenererad, se Icon/make-icon.swift (kräver originalfotot Icon/torpet.jpg, som inte ligger i repot).
+cp Icon/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
