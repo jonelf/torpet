@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct TorpetApp: App {
+struct TorpetWeatherApp: App {
     @StateObject private var store = WeatherStore()
 
     var body: some Scene {

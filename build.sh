@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Bygger Torpet.app. "./build.sh install" lägger den i ~/Applications och startar den.
+# Bygger TorpetWeather.app. "./build.sh install" lägger den i ~/Applications och startar den.
 set -euo pipefail
 cd "$(dirname "$0")"
 swift build -c release
-APP=build/Torpet.app
+APP=build/TorpetWeather.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp .build/release/Torpet "$APP/Contents/MacOS/Torpet"
+cp .build/release/TorpetWeather "$APP/Contents/MacOS/TorpetWeather"
 
 # Appikon: fotot av torpet med en väder-symbol, se Icon/make-icon.swift.
 ICONSET=build/AppIcon.iconset
@@ -23,10 +23,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key><string>se.torpet.menubar</string>
-  <key>CFBundleName</key><string>Torpet</string>
-  <key>CFBundleDisplayName</key><string>Torpet</string>
+  <key>CFBundleName</key><string>TorpetWeather</string>
+  <key>CFBundleDisplayName</key><string>TorpetWeather</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleExecutable</key><string>Torpet</string>
+  <key>CFBundleExecutable</key><string>TorpetWeather</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>1</string>
@@ -41,9 +41,12 @@ echo "Byggde $APP"
 
 if [ "${1:-}" = "install" ]; then
   mkdir -p "$HOME/Applications"
+  pkill -x TorpetWeather 2>/dev/null || true
+  # Appen hette tidigare Torpet; ta bort den gamla.
   pkill -x Torpet 2>/dev/null || true
   rm -rf "$HOME/Applications/Torpet.app"
+  rm -rf "$HOME/Applications/TorpetWeather.app"
   cp -R "$APP" "$HOME/Applications/"
-  open "$HOME/Applications/Torpet.app"
+  open "$HOME/Applications/TorpetWeather.app"
   echo "Installerad i ~/Applications och startad"
 fi

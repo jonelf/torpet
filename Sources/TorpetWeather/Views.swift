@@ -73,7 +73,7 @@ private struct Header: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(store.station?.name ?? "Torpet").font(.headline)
+                Text(store.station?.name ?? "TorpetWeather").font(.headline)
                 if let s = store.station {
                     let place = [s.city, s.altitude.map { "\(Int($0)) " + L.t("m ö.h.", "m a.s.l.") }].compactMap { $0 }.joined(separator: " · ")
                     let measured = (s.outdoor ?? s.indoor)?.measuredAt.map { L.t("Mätt ", "Measured ") + Fmt.time($0) } ?? ""

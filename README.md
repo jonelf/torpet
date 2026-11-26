@@ -1,4 +1,4 @@
-# Torpet
+# TorpetWeather
 
 A macOS menu bar app that shows the outdoor and indoor temperature from the Netatmo weather station at our
 summer cottage ("torpet" in Swedish), for example `Ute 4,2°  Inne 12,5°` (outdoor / indoor). Click it to see:
@@ -11,7 +11,7 @@ summer cottage ("torpet" in Swedish), for example `Ute 4,2°  Inne 12,5°` (outd
   For month and year, temperature is shown as the daily min–max range. Rain is shown as bars, wind together
   with gusts.
 
-<p align="center"><img src="docs/screenshot.png" width="440" alt="Torpet: the popover with all values and history"></p>
+<p align="center"><img src="docs/screenshot.png" width="440" alt="TorpetWeather: the popover with all values and history"></p>
 
 <sub>The screenshot is rendered from the sample data in `Samples/getstationsdata.json`.</sub>
 
@@ -24,7 +24,7 @@ popover, if the last fetch is more than two minutes old.
 ## Build and install
 
 ```bash
-./build.sh            # builds build/Torpet.app
+./build.sh            # builds build/TorpetWeather.app
 ./build.sh install    # copies it to ~/Applications and launches it
 ```
 
@@ -50,15 +50,15 @@ app says so; generate a new one and paste it in.
 
 | File | Contents |
 |---|---|
-| `Sources/Torpet/Netatmo.swift` | API client, token renewal, parsing of `getstationsdata` and `getmeasure` |
-| `Sources/Torpet/Format.swift` | Labels and units for every value |
-| `Sources/Torpet/Language.swift` | The language setting (Swedish or English) |
-| `Sources/Torpet/WeatherStore.swift` | Periodic fetching, cached history, the menu bar text |
-| `Sources/Torpet/Views.swift` | The popover: overview, modules, chart, settings |
+| `Sources/TorpetWeather/Netatmo.swift` | API client, token renewal, parsing of `getstationsdata` and `getmeasure` |
+| `Sources/TorpetWeather/Format.swift` | Labels and units for every value |
+| `Sources/TorpetWeather/Language.swift` | The language setting (Swedish or English) |
+| `Sources/TorpetWeather/WeatherStore.swift` | Periodic fetching, cached history, the menu bar text |
+| `Sources/TorpetWeather/Views.swift` | The popover: overview, modules, chart, settings |
 | `Samples/getstationsdata.json` | Sample response for checking the layout without Netatmo |
 
 To render the popover with sample data to an image, without calling Netatmo (debug builds only):
 
 ```bash
-swift run Torpet --snapshot docs/screenshot.png Samples/getstationsdata.json -language en
+swift run TorpetWeather --snapshot docs/screenshot.png Samples/getstationsdata.json -language en
 ```

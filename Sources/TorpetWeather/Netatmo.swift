@@ -303,7 +303,7 @@ actor NetatmoClient {
     private func get(_ url: String, token: String) async throws -> (Data, Int) {
         var req = URLRequest(url: URL(string: url)!)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue("torpet-menubar/1.0", forHTTPHeaderField: "User-Agent")
+        req.setValue("torpetweather-menubar/1.0", forHTTPHeaderField: "User-Agent")
         let (data, resp) = try await session.data(for: req)
         return (data, (resp as? HTTPURLResponse)?.statusCode ?? 0)
     }

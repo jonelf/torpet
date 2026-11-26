@@ -139,7 +139,7 @@ final class WeatherStore: ObservableObject {
     }
 
     private var menuFallback: String {
-        station == nil ? (needsSetup ? "Torpet –" : "Torpet …") : "Torpet –"
+        station == nil ? (needsSetup ? "TorpetWeather –" : "TorpetWeather …") : "TorpetWeather –"
     }
 
     /// Menyraden visar inte symboler inuti Text, så etiketten ritas som en mallbild
