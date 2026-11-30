@@ -68,16 +68,27 @@ final class WeatherStore: ObservableObject {
         do {
             let stations = try await client.stations()
             guard let s = stations.first else { throw NetatmoError.noStation }
+            let previous = station.map(Self.latestMeasurement)
             station = s
             fetchedAt = Date()
             error = nil
             if series == nil, let m = s.outdoor ?? s.indoor { series = SeriesKey(moduleID: m.id, measure: .temperature) }
+            // Nya mätvärden: släng dygnscachen så att grafen hänger med utan att man trycker på hämta.
+            // Längre perioder behåller sin timcache; en ny tiominuterspunkt syns knappt där.
+            else if let previous, Self.latestMeasurement(s) != previous {
+                historyCache = historyCache.filter { !$0.key.hasSuffix("|\(Span.day.rawValue)") }
+                loadHistory()
+            }
         } catch NetatmoError.tokenRejected {
             error = NetatmoError.tokenRejected.errorDescription
             needsSetup = true
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    private static func latestMeasurement(_ s: Station) -> Date? {
+        s.modules.compactMap(\.measuredAt).max()
     }
 
     func loadHistory(force: Bool = false) {
