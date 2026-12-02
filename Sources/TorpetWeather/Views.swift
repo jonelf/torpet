@@ -6,6 +6,8 @@ struct PopoverView: View {
     /// Av för ögonblicksbilder: ImageRenderer ritar inte innehållet i en ScrollView.
     var scrollable = true
     @State private var contentHeight: CGFloat = 0
+    /// Höjd som grafen fått utöver sin grundhöjd, tagen ur det som blir över på skärmen.
+    @State private var chartExtra: CGFloat = 0
     /// Så högt som skärmen tillåter, med plats för rubrik och sidfot.
     private var maxHeight: CGFloat { max((NSScreen.main?.visibleFrame.height ?? 800) - 140, 300) }
 
@@ -22,7 +24,13 @@ struct PopoverView: View {
                         })
                 }
                 .frame(height: min(max(contentHeight, 60), maxHeight))
-                .onPreferenceChange(HeightKey.self) { contentHeight = $0 }
+                .onPreferenceChange(HeightKey.self) { h in
+                    contentHeight = h
+                    // Grafen växer in i det som blir över, men aldrig så att det börjar scrolla.
+                    // (h - chartExtra) beror inte av chartExtra, så det svänger inte.
+                    let extra = min(max(maxHeight - (h - chartExtra), 0), 140).rounded(.down)
+                    if abs(extra - chartExtra) >= 1 { chartExtra = extra }
+                }
             } else {
                 content.padding(14)
             }
@@ -45,7 +53,7 @@ struct PopoverView: View {
                 SettingsView(store: store)
             } else if let s = store.station {
                 Overview(station: s)
-                // Två kolumner: utomhus (med regn/vind) till vänster, inomhus till höger, som i översikten
+                // Två kolumner: utomhus (med regn/vind) till vänster, inomhus till höger, som i översikten.
                 HStack(alignment: .top, spacing: 10) {
                     VStack(spacing: 10) {
                         ForEach(s.modules.filter { $0.kind != .indoor && $0.kind != .extraIndoor }) { ModuleCard(module: $0) }
@@ -54,8 +62,29 @@ struct PopoverView: View {
                         ForEach(s.modules.filter { $0.kind == .indoor || $0.kind == .extraIndoor }) { ModuleCard(module: $0) }
                     }
                 }
-                if !store.thermometers.isEmpty { Thermometers(store: store) }
-                HistoryView(store: store, station: s)
+                // Termometrarna sida vid sida under kolumnerna, i samma bredd som dem.
+                if !store.thermometers.isEmpty {
+                    Grid(horizontalSpacing: 10, verticalSpacing: 10) {
+                        ForEach(Array(stride(from: 0, to: store.thermometers.count, by: 2)), id: \.self) { i in
+                            GridRow(alignment: .top) {
+                                ModuleCard(module: store.thermometers[i])
+                                if i + 1 < store.thermometers.count {
+                                    ModuleCard(module: store.thermometers[i + 1])
+                                } else {
+                                    Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
+                                }
+                            }
+                        }
+                    }
+                    if store.thermometersStale, let w = store.thermometersWrittenAt {
+                        Label(L.t("Torpet El har inte uppdaterat termometrarna sedan \(Fmt.time(w)).",
+                                  "Torpet El hasn't updated the thermometers since \(Fmt.time(w))."),
+                              systemImage: "clock.badge.exclamationmark")
+                            .font(.caption).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                HistoryView(store: store, station: s, extraHeight: scrollable ? chartExtra : 60)
             } else {
                 HStack { Spacer(); ProgressView(); Spacer() }.padding(30)
             }
@@ -141,26 +170,6 @@ private struct Overview: View {
     }
 }
 
-/// Torpet El's Tuya thermometers, two to a row.
-private struct Thermometers: View {
-    @ObservedObject var store: WeatherStore
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10, alignment: .top), GridItem(.flexible(), alignment: .top)],
-                      spacing: 10) {
-                ForEach(store.thermometers) { ModuleCard(module: $0) }
-            }
-            if store.thermometersStale, let w = store.thermometersWrittenAt {
-                Label(L.t("Torpet El har inte uppdaterat termometrarna sedan \(Fmt.time(w)).",
-                          "Torpet El hasn't updated the thermometers since \(Fmt.time(w))."),
-                      systemImage: "clock.badge.exclamationmark")
-                    .font(.caption).foregroundStyle(.orange)
-            }
-        }
-    }
-}
-
 private struct ModuleCard: View {
     let module: Module
 
@@ -174,8 +183,9 @@ private struct ModuleCard: View {
             Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 3) {
                 ForEach(module.rows) { r in
                     GridRow {
-                        Text(r.label).foregroundStyle(.secondary)
+                        Text(r.label).foregroundStyle(.secondary).fixedSize()
                         Text(r.value).monospacedDigit().gridColumnAlignment(.trailing)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                     .font(.caption)
                 }
@@ -194,6 +204,8 @@ private struct HistoryView: View {
     let station: Station
     /// I det stora fönstret fyller grafen all plats; i popovern öppnar ett klick på den det stora fönstret.
     var big = false
+    /// Extra höjd för grafen i popovern, när skärmen har plats.
+    var extraHeight: CGFloat = 0
 
     private var options: [(SeriesKey, String)] {
         store.modules.flatMap { m in
@@ -228,7 +240,7 @@ private struct HistoryView: View {
                 if big {
                     chart(plot).frame(minHeight: 240, maxHeight: .infinity)
                 } else {
-                    chart(plot).frame(height: plot.lines.count > 1 ? 200 : 170)
+                    chart(plot).frame(height: (plot.lines.count > 1 ? 160 : 130) + extraHeight)
                         .contentShape(Rectangle())
                         .onTapGesture { ChartWindow.shared.show(store: store) }
                         .help(L.t("Klicka för att visa grafen stor", "Click to show the chart large"))
