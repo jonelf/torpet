@@ -54,6 +54,7 @@ struct PopoverView: View {
                         ForEach(s.modules.filter { $0.kind == .indoor || $0.kind == .extraIndoor }) { ModuleCard(module: $0) }
                     }
                 }
+                if !store.thermometers.isEmpty { Thermometers(store: store) }
                 HistoryView(store: store, station: s)
             } else {
                 HStack { Spacer(); ProgressView(); Spacer() }.padding(30)
@@ -140,6 +141,26 @@ private struct Overview: View {
     }
 }
 
+/// Torpet El's Tuya thermometers, two to a row.
+private struct Thermometers: View {
+    @ObservedObject var store: WeatherStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10, alignment: .top), GridItem(.flexible(), alignment: .top)],
+                      spacing: 10) {
+                ForEach(store.thermometers) { ModuleCard(module: $0) }
+            }
+            if store.thermometersStale, let w = store.thermometersWrittenAt {
+                Label(L.t("Torpet El har inte uppdaterat termometrarna sedan \(Fmt.time(w)).",
+                          "Torpet El hasn't updated the thermometers since \(Fmt.time(w))."),
+                      systemImage: "clock.badge.exclamationmark")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+        }
+    }
+}
+
 private struct ModuleCard: View {
     let module: Module
 
@@ -171,16 +192,23 @@ private struct ModuleCard: View {
 private struct HistoryView: View {
     @ObservedObject var store: WeatherStore
     let station: Station
+    /// I det stora fönstret fyller grafen all plats; i popovern öppnar ett klick på den det stora fönstret.
+    var big = false
 
     private var options: [(SeriesKey, String)] {
-        station.modules.flatMap { m in
-            Measure.available(for: m).map { (SeriesKey(moduleID: m.id, measure: $0), "\(Fmt.moduleTitle(m)) · \($0.label)") }
+        store.modules.flatMap { m in
+            Measure.available(for: m).map { (SeriesKey(moduleID: m.id, measure: $0), Self.title(m, $0)) }
         }
     }
 
-    private var measure: Measure { store.series?.measure ?? .temperature }
+    /// "Ute · Temperatur", men bara "Regn" för regnmätaren.
+    static func title(_ m: Module, _ measure: Measure) -> String {
+        let t = Fmt.moduleTitle(m)
+        return t == measure.label ? t : "\(t) · \(measure.label)"
+    }
 
     var body: some View {
+        let plot = Plot(store: store, station: station)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(L.t("Historik", "History")).font(.subheadline.weight(.semibold))
@@ -189,6 +217,7 @@ private struct HistoryView: View {
                     ForEach(options, id: \.0) { Text($0.1).tag(Optional($0.0)) }
                 }
                 .labelsHidden().fixedSize()
+                compareMenu
             }
             Picker("", selection: $store.span) {
                 ForEach(Span.allCases) { Text($0.label).tag($0) }
@@ -196,52 +225,82 @@ private struct HistoryView: View {
             .pickerStyle(.segmented).labelsHidden()
 
             ZStack {
-                chart.frame(height: 170)
+                if big {
+                    chart(plot).frame(minHeight: 240, maxHeight: .infinity)
+                } else {
+                    chart(plot).frame(height: plot.lines.count > 1 ? 200 : 170)
+                        .contentShape(Rectangle())
+                        .onTapGesture { ChartWindow.shared.show(store: store) }
+                        .help(L.t("Klicka för att visa grafen stor", "Click to show the chart large"))
+                }
                 if store.historyLoading && store.history.isEmpty { ProgressView() }
                 if let e = store.historyError { Text(e).font(.caption).foregroundStyle(.orange) }
                 else if !store.historyLoading && store.history.isEmpty { Text(L.t("Ingen data", "No data")).font(.caption).foregroundStyle(.secondary) }
             }
-            summary
+            summary(plot)
         }
         .onAppear { if store.history.isEmpty { store.loadHistory() } }
     }
 
-    private var unit: String { measure.unit }
-    private var avgName: String { L.t("Medel", "Average") }
-    private var gustName: String { L.t("Byar", "Gusts") }
+    private var compareMenu: some View {
+        Menu {
+            ForEach(options.filter { $0.0 != store.series }, id: \.0) { key, title in
+                Toggle(title, isOn: Binding(get: { store.compare.contains(key) }, set: { _ in store.toggleCompare(key) }))
+                    .disabled(!store.canCompare(key))
+            }
+            if !store.compare.isEmpty {
+                Divider()
+                Button(L.t("Visa bara huvudserien", "Show only the main series")) { store.compare = [] }
+            }
+        } label: {
+            Text(store.compare.isEmpty ? L.t("Jämför", "Compare") : L.t("Jämför", "Compare") + " (\(store.compare.count))")
+        }
+        .fixedSize()
+        .help(L.t("Rita fler serier i samma diagram. Högst två enheter: den andra får en egen axel till höger.",
+                  "Draw more series in the same chart. Two units at most: the second one gets its own axis on the right."))
+    }
 
-    @ViewBuilder private var chart: some View {
-        let pts = store.history
-        let ranged = pts.contains { $0.low != nil }
+    @ViewBuilder private func chart(_ plot: Plot) -> some View {
         Chart {
-            ForEach(pts) { p in
-                switch measure {
-                case .rain:
-                    BarMark(x: .value("Tid", p.date), y: .value("mm", p.value))
-                        .foregroundStyle(.blue)
-                case .wind:
-                    LineMark(x: .value("Tid", p.date), y: .value("m/s", p.value), series: .value("Serie", avgName))
-                        .foregroundStyle(by: .value("Serie", avgName))
-                    if let g = p.high {
-                        LineMark(x: .value("Tid", p.date), y: .value("m/s", g), series: .value("Serie", gustName))
-                            .foregroundStyle(by: .value("Serie", gustName))
+            // Staplar först, så att linjerna ritas ovanpå.
+            ForEach(plot.lines.filter { $0.key.measure == .rain }) { line in
+                ForEach(line.points) { p in
+                    BarMark(x: .value("Tid", p.date),
+                            yStart: .value("mm", plot.y(0, line)), yEnd: .value("mm", plot.y(p.value, line)))
+                        .foregroundStyle(by: .value("Serie", line.name))
+                        .opacity(plot.lines.count > 1 ? 0.55 : 1)
+                }
+            }
+            ForEach(plot.lines.filter { $0.key.measure != .rain }) { line in
+                if line.primary, line.points.contains(where: { $0.low != nil }), line.key.measure != .wind {
+                    ForEach(line.points) { p in
+                        if let lo = p.low, let hi = p.high {
+                            AreaMark(x: .value("Tid", p.date), yStart: .value("Min", plot.y(lo, line)), yEnd: .value("Max", plot.y(hi, line)),
+                                     series: .value("Band", line.name))
+                                .foregroundStyle(line.color.opacity(0.18))
+                        }
                     }
-                default:
-                    if ranged, let lo = p.low, let hi = p.high {
-                        AreaMark(x: .value("Tid", p.date), yStart: .value("Min", lo), yEnd: .value("Max", hi))
-                            .foregroundStyle(.red.opacity(0.18))
-                    }
-                    LineMark(x: .value("Tid", p.date), y: .value(measure.label, p.value))
-                        .foregroundStyle(color)
+                }
+                ForEach(line.points) { p in
+                    LineMark(x: .value("Tid", p.date), y: .value("Värde", plot.y(p.value, line)), series: .value("Serie", line.name))
+                        .foregroundStyle(by: .value("Serie", line.name))
                         .interpolationMethod(.monotone)
+                }
+                if line.primary, line.key.measure == .wind {
+                    ForEach(line.points) { p in
+                        if let g = p.high {
+                            LineMark(x: .value("Tid", p.date), y: .value("Värde", plot.y(g, line)), series: .value("Serie", plot.gustName))
+                                .foregroundStyle(by: .value("Serie", plot.gustName))
+                        }
+                    }
                 }
             }
         }
-        .chartForegroundStyleScale([avgName: Color.teal, gustName: Color.orange])
-        .chartLegend(measure == .wind ? .visible : .hidden)
-        .chartYScale(domain: yDomain(pts))
+        .chartForegroundStyleScale(domain: plot.legendNames, range: plot.legendColors)
+        .chartLegend(plot.legendNames.count > 1 ? .visible : .hidden)
+        .chartYScale(domain: plot.left.domain)
         .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: 4)) { v in
+            AxisMarks(values: .automatic(desiredCount: big ? 8 : 4)) { v in
                 AxisGridLine()
                 AxisValueLabel(collisionResolution: .greedy) {
                     if let d = v.as(Date.self) { Text(axisLabel(d)) }
@@ -249,34 +308,16 @@ private struct HistoryView: View {
             }
         }
         .chartYAxis {
-            AxisMarks { v in
+            AxisMarks(position: .leading) { v in
                 AxisGridLine()
-                AxisValueLabel { if let d = v.as(Double.self) { Text(Fmt.num(d, decimals: 0) + (unit == "°" ? "°" : "")) } }
+                AxisValueLabel { if let d = v.as(Double.self) { Text(plot.left.label(d)) } }
             }
-        }
-    }
-
-    /// Spannet tas från datan, med min/max och byar, så hela kurvan och ytan alltid syns.
-    private func yDomain(_ pts: [MeasurePoint]) -> ClosedRange<Double> {
-        guard !pts.isEmpty else { return 0...1 }
-        var lo = pts.map { min($0.low ?? $0.value, $0.value) }.min()!
-        var hi = pts.map { max($0.high ?? $0.value, $0.value) }.max()!
-        if measure == .rain || measure == .wind { lo = min(lo, 0) }
-        let pad = max((hi - lo) * 0.08, 0.5)
-        if measure != .rain && measure != .wind { lo -= pad }
-        hi += pad
-        return lo...hi
-    }
-
-    private var color: Color {
-        switch measure {
-        case .temperature: .red
-        case .humidity: .cyan
-        case .co2: .green
-        case .pressure: .purple
-        case .noise: .gray
-        case .rain: .blue
-        case .wind: .teal
+            if let right = plot.right {
+                // Den högra axeln: snygga värden i sin egen enhet, utplacerade på den vänstra skalan.
+                AxisMarks(position: .trailing, values: right.ticks.map { plot.toLeft($0) }) { v in
+                    AxisValueLabel { if let d = v.as(Double.self) { Text(right.label(plot.fromLeft(d))) } }
+                }
+            }
         }
     }
 
@@ -289,26 +330,206 @@ private struct HistoryView: View {
         }
     }
 
-    @ViewBuilder private var summary: some View {
-        let pts = store.history
-        if !pts.isEmpty {
-            let decimals = (measure == .co2 || measure == .noise || measure == .humidity) ? 0 : 1
-            let f = { (v: Double) in Fmt.num(v, decimals: decimals) + (unit == "°" ? "°" : " " + unit) }
-            let lo = pts.map { $0.low ?? $0.value }.min()!
-            let hi = pts.map { $0.high ?? $0.value }.max()!
-            let avg = pts.map(\.value).reduce(0, +) / Double(pts.count)
-            Group {
-                if measure == .rain {
-                    Text(L.t("Totalt", "Total") + " \(f(pts.map(\.value).reduce(0, +)))  ·  " + L.t("Mest", "Most") + " \(f(hi))")
-                } else if measure == .wind {
-                    Text(L.t("Medel", "Average") + " \(f(avg))  ·  " + L.t("Starkaste by", "Strongest gust") + " \(f(hi))")
-                } else {
-                    Text("Min \(f(lo))  ·  Max \(f(hi))  ·  " + L.t("Medel", "Average") + " \(f(avg))")
+    @ViewBuilder private func summary(_ plot: Plot) -> some View {
+        let lines = plot.lines.filter { !$0.points.isEmpty }
+        if !lines.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(lines) { line in
+                    HStack(spacing: 5) {
+                        if lines.count > 1 {
+                            Circle().fill(line.color).frame(width: 7, height: 7)
+                            Text(line.name + ":")
+                        }
+                        Text(Self.summaryText(line))
+                    }
                 }
             }
             .font(.caption).foregroundStyle(.secondary).monospacedDigit()
         }
     }
+
+    private static func summaryText(_ line: Plot.Line) -> String {
+        let measure = line.key.measure
+        let pts = line.points
+        let unit = measure.unit
+        let decimals = (measure == .co2 || measure == .noise || measure == .humidity) ? 0 : 1
+        let f = { (v: Double) in Fmt.num(v, decimals: decimals) + (unit == "°" ? "°" : " " + unit) }
+        let lo = pts.map { $0.low ?? $0.value }.min()!
+        let hi = pts.map { $0.high ?? $0.value }.max()!
+        let avg = pts.map(\.value).reduce(0, +) / Double(pts.count)
+        switch measure {
+        case .rain: return L.t("Totalt", "Total") + " \(f(pts.map(\.value).reduce(0, +)))  ·  " + L.t("Mest", "Most") + " \(f(hi))"
+        case .wind: return L.t("Medel", "Average") + " \(f(avg))  ·  " + L.t("Starkaste by", "Strongest gust") + " \(f(hi))"
+        default: return "Min \(f(lo))  ·  Max \(f(hi))  ·  " + L.t("Medel", "Average") + " \(f(avg))"
+        }
+    }
+}
+
+/// Det som ritas: serierna med namn och färg, och de två y-axlarna. Serier med samma enhet som huvudserien hör till
+/// den vänstra axeln; en andra enhet får den högra, och dess värden skalas om till den vänstra axelns spann.
+private struct Plot {
+    struct Line: Identifiable {
+        let key: SeriesKey
+        let name: String
+        let color: Color
+        let points: [MeasurePoint]
+        let primary: Bool
+        let right: Bool
+        var id: SeriesKey { key }
+    }
+
+    struct Axis {
+        let unit: String
+        let domain: ClosedRange<Double>
+        let ticks: [Double]
+
+        func label(_ v: Double) -> String {
+            let decimals = (domain.upperBound - domain.lowerBound) < 4 ? 1 : 0
+            return Fmt.num(v, decimals: decimals) + (unit == "°" ? "°" : " " + unit)
+        }
+    }
+
+    let lines: [Line]
+    let left: Axis
+    let right: Axis?
+    let gustName: String
+
+    @MainActor init(store: WeatherStore, station: Station) {
+        let keys = store.shownSeries
+        let single = keys.count == 1
+        var used: [Color] = []
+        let fallback: [Color] = [.orange, .indigo, .mint, .brown, .pink, .yellow]
+        let leftUnit = keys.first?.measure.unit ?? ""
+        var lines: [Line] = []
+        for (i, key) in keys.enumerated() {
+            guard let module = store.modules.first(where: { $0.id == key.moduleID }) else { continue }
+            var color = Self.color(key.measure)
+            if used.contains(color) { color = fallback.first { !used.contains($0) } ?? .gray }
+            used.append(color)
+            let name = single && key.measure == .wind ? L.t("Medel", "Average") : HistoryView.title(module, key.measure)
+            lines.append(Line(key: key, name: name, color: color, points: store.histories[key] ?? [],
+                              primary: i == 0, right: key.measure.unit != leftUnit))
+        }
+        self.lines = lines
+        let primaryName = lines.first?.name ?? ""
+        gustName = single ? L.t("Byar", "Gusts") : primaryName + " · " + L.t("byar", "gusts")
+        left = Self.axis(lines.filter { !$0.right }, unit: leftUnit)
+        let rightLines = lines.filter(\.right)
+        right = rightLines.isEmpty ? nil : Self.axis(rightLines, unit: rightLines[0].key.measure.unit)
+    }
+
+    var legendNames: [String] {
+        lines.flatMap { l in l.primary && l.key.measure == .wind && l.points.contains { $0.high != nil } ? [l.name, gustName] : [l.name] }
+    }
+
+    var legendColors: [Color] {
+        lines.flatMap { l in l.primary && l.key.measure == .wind && l.points.contains { $0.high != nil } ? [l.color, .orange] : [l.color] }
+    }
+
+    /// Värdet i seriens egen enhet, placerat på den vänstra axeln.
+    func y(_ v: Double, _ line: Line) -> Double { line.right ? toLeft(v) : v }
+
+    func toLeft(_ v: Double) -> Double {
+        guard let r = right?.domain else { return v }
+        let l = left.domain
+        return l.lowerBound + (v - r.lowerBound) / (r.upperBound - r.lowerBound) * (l.upperBound - l.lowerBound)
+    }
+
+    func fromLeft(_ v: Double) -> Double {
+        guard let r = right?.domain else { return v }
+        let l = left.domain
+        return r.lowerBound + (v - l.lowerBound) / (l.upperBound - l.lowerBound) * (r.upperBound - r.lowerBound)
+    }
+
+    /// Spannet tas från datan, med min/max och byar, så hela kurvan och ytan alltid syns.
+    private static func axis(_ lines: [Line], unit: String) -> Axis {
+        let values = lines.flatMap { l in
+            l.points.flatMap { p in l.primary ? [p.value, p.low, p.high].compactMap { $0 } : [p.value] }
+        }
+        guard var lo = values.min(), var hi = values.max() else { return Axis(unit: unit, domain: 0...1, ticks: [0, 0.5, 1]) }
+        let fromZero = lines.contains { $0.key.measure == .rain || $0.key.measure == .wind }
+        if fromZero { lo = min(lo, 0) }
+        let pad = max((hi - lo) * 0.08, 0.5)
+        if !fromZero { lo -= pad }
+        hi += pad
+        // Ett nätt steg (1, 2 eller 5 gånger en tiopotens) och ungefär fyra streck.
+        let raw = (hi - lo) / 4
+        let mag = pow(10, floor(log10(raw)))
+        let step = [1.0, 2, 5, 10].map { $0 * mag }.first { $0 >= raw } ?? 10 * mag
+        let ticks = stride(from: (lo / step).rounded(.up) * step, through: hi, by: step).map { $0 }
+        return Axis(unit: unit, domain: lo...hi, ticks: ticks)
+    }
+
+    private static func color(_ m: Measure) -> Color {
+        switch m {
+        case .temperature: .red
+        case .humidity: .cyan
+        case .co2: .green
+        case .pressure: .purple
+        case .noise: .gray
+        case .rain: .blue
+        case .wind: .teal
+        }
+    }
+}
+
+// MARK: - Stor graf
+
+private struct FullChartView: View {
+    @ObservedObject var store: WeatherStore
+
+    var body: some View {
+        Group {
+            if let s = store.station {
+                HistoryView(store: store, station: s, big: true)
+            } else {
+                ProgressView()
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 640, minHeight: 480)
+        .id(store.language)
+        // Esc stänger fönstret.
+        .background(Button("") { ChartWindow.shared.close() }.keyboardShortcut(.escape, modifiers: []).opacity(0))
+    }
+}
+
+/// Grafen i ett eget fönster, så stort som skärmen tillåter. Fönstrets gröna knapp går vidare till äkta helskärm.
+@MainActor
+final class ChartWindow {
+    static let shared = ChartWindow()
+    private var window: NSWindow?
+
+    func show(store: WeatherStore) {
+        if window == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            w.title = "TorpetWeather"
+            w.contentView = NSHostingView(rootView: FullChartView(store: store))
+            w.isReleasedWhenClosed = false
+            w.collectionBehavior = [.fullScreenPrimary]
+            if let f = NSScreen.main?.visibleFrame { w.setFrame(f, display: true) }
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.window = nil
+                    // Tillbaka till en ren menyradsapp utan Dock-ikon.
+                    NSApp.setActivationPolicy(.accessory)
+                }
+            }
+            window = w
+        }
+        // En menyradsapp får inte lägga ett fönster framför andra appar. Medan fönstret är öppet är den en vanlig app
+        // (med Dock-ikon), och fönstret lyfts fram när popovern har försvunnit.
+        NSApp.setActivationPolicy(.regular)
+        DispatchQueue.main.async { [weak self] in
+            guard let w = self?.window else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            w.makeKeyAndOrderFront(nil)
+            w.orderFrontRegardless()
+        }
+    }
+
+    func close() { window?.close() }
 }
 
 // MARK: - Inställningar

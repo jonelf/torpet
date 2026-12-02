@@ -72,7 +72,11 @@ struct Station: Sendable {
 }
 
 struct Module: Identifiable, Sendable {
-    enum Kind: Sendable { case indoor, outdoor, wind, rain, extraIndoor, unknown }
+    enum Kind: Sendable { case indoor, outdoor, wind, rain, extraIndoor, tuya, unknown }
+
+    /// The `type` of a Tuya thermometer from Torpet El's archive (TuyaArchive.swift).
+    static let tuyaType = "tuya"
+
 
     let id: String
     let deviceID: String
@@ -85,6 +89,8 @@ struct Module: Identifiable, Sendable {
     let wifiStatus: Int?
     let reachable: Bool
     let lastSeen: Date?
+    /// A Tuya thermometer's battery: low, middle or high. Netatmo gives a percentage in `battery` instead.
+    var batteryLevel: String? = nil
 
     var kind: Kind {
         switch type {
@@ -93,6 +99,7 @@ struct Module: Identifiable, Sendable {
         case "NAModule2": .wind
         case "NAModule3": .rain
         case "NAModule4": .extraIndoor
+        case Module.tuyaType: .tuya
         default: .unknown
         }
     }
@@ -131,7 +138,7 @@ enum Measure: String, CaseIterable, Sendable {
     static func available(for module: Module) -> [Measure] {
         switch module.kind {
         case .indoor: [.temperature, .humidity, .co2, .pressure, .noise]
-        case .outdoor: [.temperature, .humidity]
+        case .outdoor, .tuya: [.temperature, .humidity]
         case .extraIndoor: [.temperature, .humidity, .co2]
         case .rain: [.rain]
         case .wind: [.wind]
@@ -384,7 +391,7 @@ actor NetatmoClient {
                     rfStatus: m.rf_status, wifiStatus: nil, reachable: m.reachable ?? true,
                     lastSeen: m.last_seen.map { Date(timeIntervalSince1970: $0) })
             }
-            let order: [Module.Kind] = [.indoor, .outdoor, .extraIndoor, .wind, .rain, .unknown]
+            let order: [Module.Kind] = [.indoor, .outdoor, .extraIndoor, .wind, .rain, .tuya, .unknown]
             let sorted = ([base] + mods).sorted {
                 order.firstIndex(of: $0.kind)! < order.firstIndex(of: $1.kind)!
             }

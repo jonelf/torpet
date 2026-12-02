@@ -1,0 +1,25 @@
+{
+  "fetchedAt" : 1796215094,
+  "sensors" : [
+    {
+      "battery" : "high",
+      "humidity" : 38,
+      "id" : "sample-kitchen",
+      "measuredAt" : 1796215094,
+      "name" : "Köket",
+      "online" : true,
+      "temp" : 20.5
+    },
+    {
+      "battery" : "low",
+      "humidity" : 41,
+      "id" : "sample-bedroom",
+      "measuredAt" : 1796215094,
+      "name" : "Sovrummet",
+      "online" : true,
+      "temp" : 7.4
+    }
+  ],
+  "version" : 1,
+  "writtenAt" : 1796215313
+}

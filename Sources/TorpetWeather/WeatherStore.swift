@@ -10,6 +10,10 @@ struct SeriesKey: Hashable {
 @MainActor
 final class WeatherStore: ObservableObject {
     @Published var station: Station?
+    /// Torpet El's Tuya thermometers, read from its files (TuyaArchive.swift). Empty without Torpet El.
+    @Published var thermometers: [Module] = []
+    /// When Torpet El last wrote its files.
+    @Published var thermometersWrittenAt: Date?
     @Published var fetchedAt: Date?
     @Published var error: String?
     @Published var isLoading = false
@@ -19,9 +23,18 @@ final class WeatherStore: ObservableObject {
         didSet { UserDefaults.standard.set(language.rawValue, forKey: L.key) }
     }
 
-    @Published var series: SeriesKey? { didSet { if series != oldValue { loadHistory() } } }
+    /// Huvudserien, den som styr vänster y-axel.
+    @Published var series: SeriesKey? {
+        didSet {
+            guard series != oldValue else { return }
+            let kept = Self.pruned(compare, primary: series)
+            if kept != compare { compare = kept } else { loadHistory() }
+        }
+    }
+    /// Serier som ritas ovanpå huvudserien. Högst två enheter totalt: en till vänster, en till höger.
+    @Published var compare: [SeriesKey] = [] { didSet { if compare != oldValue { loadHistory() } } }
     @Published var span: Span = .day { didSet { if span != oldValue { loadHistory() } } }
-    @Published var history: [MeasurePoint] = []
+    @Published var histories: [SeriesKey: [MeasurePoint]] = [:]
     @Published var historyError: String?
     @Published var historyLoading = false
     /// Vilken temperatur menyraden visar just nu; räknas upp var sjunde minut.
@@ -61,6 +74,8 @@ final class WeatherStore: ObservableObject {
     /// Hämtar om data är äldre än `ifOlderThan` sekunder.
     func refresh(ifOlderThan age: TimeInterval = 0) async {
         if offline { return }
+        // Just files on disk, so read every time, whatever Netatmo's age.
+        await loadThermometers()
         if let f = fetchedAt, Date().timeIntervalSince(f) < age { return }
         guard await client.isConfigured, !isLoading else { return }
         isLoading = true
@@ -87,36 +102,119 @@ final class WeatherStore: ObservableObject {
         }
     }
 
+    /// The station's modules followed by the thermometers.
+    var modules: [Module] { (station?.modules ?? []) + thermometers }
+
+    /// True when Torpet El has written before, but not for a while: the thermometers may be out of date.
+    var thermometersStale: Bool {
+        thermometersWrittenAt.map { Date().timeIntervalSince($0) > TuyaArchive.staleAfter } ?? false
+    }
+
+    private func loadThermometers() async {
+        let loaded = await Task.detached { TuyaArchive.load() }.value
+        let previous = thermometers.compactMap(\.measuredAt).max()
+        thermometers = loaded?.modules ?? []
+        thermometersWrittenAt = loaded?.writtenAt
+        // A new reading: the chart follows if it shows a thermometer.
+        if previous != nil, thermometers.compactMap(\.measuredAt).max() != previous,
+           shownSeries.contains(where: { k in thermometers.contains { $0.id == k.moduleID } }) {
+            loadHistory()
+        }
+    }
+
     private static func latestMeasurement(_ s: Station) -> Date? {
         s.modules.compactMap(\.measuredAt).max()
     }
 
+    /// Huvudseriens punkter.
+    var history: [MeasurePoint] { series.flatMap { histories[$0] } ?? [] }
+
+    /// Huvudserien följd av jämförelserna, i den ordning de valdes.
+    var shownSeries: [SeriesKey] { series.map { [$0] + compare } ?? [] }
+
+    /// Om serien kan läggas till utan att det blir en tredje enhet.
+    func canCompare(_ key: SeriesKey) -> Bool {
+        guard let series, key != series else { return false }
+        if compare.contains(key) { return true }
+        return Set(shownSeries.map(\.measure.unit) + [key.measure.unit]).count <= 2
+    }
+
+    func toggleCompare(_ key: SeriesKey) {
+        if let i = compare.firstIndex(of: key) { compare.remove(at: i) }
+        else if canCompare(key) { compare.append(key) }
+    }
+
+    /// Tar bort huvudserien och det som skulle ge fler än två enheter.
+    private static func pruned(_ keys: [SeriesKey], primary: SeriesKey?) -> [SeriesKey] {
+        guard let primary else { return [] }
+        var units = [primary.measure.unit]
+        return keys.filter { k in
+            guard k != primary else { return false }
+            if units.contains(k.measure.unit) { return true }
+            if units.count < 2 { units.append(k.measure.unit); return true }
+            return false
+        }
+    }
+
+    private static func cacheKey(_ k: SeriesKey, _ span: Span) -> String {
+        "\(k.moduleID)|\(k.measure.rawValue)|\(span.rawValue)"
+    }
+
     func loadHistory(force: Bool = false) {
         if offline { return }
-        guard let key = series, let module = station?.modules.first(where: { $0.id == key.moduleID }) else { return }
-        let cacheKey = "\(key.moduleID)|\(key.measure.rawValue)|\(span.rawValue)"
+        guard station != nil, series != nil else { return }
+        let modules = self.modules
+        let span = self.span
         // Dygnet hämtas om efter 10 min, längre perioder efter en timme.
         let maxAge: TimeInterval = span == .day ? 600 : 3600
-        if !force, let c = historyCache[cacheKey], Date().timeIntervalSince(c.at) < maxAge {
-            history = c.points
-            historyError = nil
-            return
+        var found: [SeriesKey: [MeasurePoint]] = [:]
+        var missing: [(SeriesKey, Module)] = []
+        for key in shownSeries {
+            let module = modules.first { $0.id == key.moduleID }
+            // A thermometer's history is read from disk every time: it's cheap, and always current.
+            if !force, module?.kind != .tuya, let c = historyCache[Self.cacheKey(key, span)], Date().timeIntervalSince(c.at) < maxAge {
+                found[key] = c.points
+            } else if let module {
+                missing.append((key, module))
+            }
         }
         historyTask?.cancel()
-        let span = self.span
+        if missing.isEmpty {
+            histories = found
+            historyError = nil
+            historyLoading = false
+            return
+        }
         historyLoading = true
+        let client = self.client
         historyTask = Task {
-            do {
-                let points = try await client.measure(key.measure, module: module, span: span)
-                guard !Task.isCancelled else { return }
-                historyCache[cacheKey] = (points, Date())
-                history = points
-                historyError = nil
-            } catch {
-                guard !Task.isCancelled else { return }
-                history = []
-                historyError = error.localizedDescription
+            var result = found
+            var firstError: String?
+            await withTaskGroup(of: (SeriesKey, Result<[MeasurePoint], Error>).self) { group in
+                for (key, module) in missing {
+                    group.addTask {
+                        if module.kind == .tuya {
+                            return (key, .success(TuyaArchive.history(module.id, measure: key.measure, span: span)))
+                        }
+                        do { return (key, .success(try await client.measure(key.measure, module: module, span: span))) }
+                        catch { return (key, .failure(error)) }
+                    }
+                }
+                for await (key, r) in group {
+                    switch r {
+                    case .success(let points):
+                        result[key] = points
+                        if !thermometers.contains(where: { $0.id == key.moduleID }) {
+                            historyCache[Self.cacheKey(key, span)] = (points, Date())
+                        }
+                    case .failure(let error):
+                        firstError = firstError ?? error.localizedDescription
+                    }
+                }
             }
+            guard !Task.isCancelled else { return }
+            histories = result
+            historyError = firstError
             historyLoading = false
         }
     }

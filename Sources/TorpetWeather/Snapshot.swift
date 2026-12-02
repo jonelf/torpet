@@ -13,12 +13,29 @@ enum Snapshot {
         }
         store.station = station
         store.fetchedAt = Date().addingTimeInterval(-180)
-        store.series = SeriesKey(moduleID: station.outdoor!.id, measure: .temperature)
+        let key = SeriesKey(moduleID: station.outdoor!.id, measure: .temperature)
+        store.series = key
         let now = Date()
-        store.history = (0..<48).map { i in
+        store.histories[key] = (0..<48).map { i in
             let t = Double(i) / 47
             return MeasurePoint(date: now.addingTimeInterval(-86_400 * (1 - t)),
                                 value: 4 + 4 * sin(t * .pi * 2 - 1.2) + Double(i % 3) * 0.1, low: nil, high: nil)
+        }
+        // Torpet El's thermometers: from -tuya <dir>, or Samples/sensors next to the sample.
+        let args = CommandLine.arguments
+        let tuyaDir = args.firstIndex(of: "-tuya").flatMap { args.indices.contains($0 + 1) ? URL(fileURLWithPath: args[$0 + 1]) : nil }
+            ?? URL(fileURLWithPath: sample).deletingLastPathComponent().appendingPathComponent("sensors")
+        if let t = TuyaArchive.load(dir: tuyaDir) {
+            store.thermometers = t.modules
+            store.thermometersWrittenAt = Date()
+            if let m = t.modules.first {
+                let k = SeriesKey(moduleID: m.id, measure: .temperature)
+                let points = TuyaArchive.history(m.id, measure: .temperature, span: .day, dir: tuyaDir)
+                if !points.isEmpty {
+                    store.compare = [k]
+                    store.histories[k] = points
+                }
+            }
         }
         // Ritas i ett riktigt fönster så att knappar och menyer kommer med, till skillnad från ImageRenderer.
         _ = NSApplication.shared

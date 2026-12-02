@@ -65,13 +65,23 @@ enum Fmt {
         }
     }
 
+    /// A Tuya thermometer's battery_state.
+    static func batteryLevel(_ s: String) -> String {
+        switch s {
+        case "high": L.t("bra", "good")
+        case "middle": L.t("halvfullt", "half")
+        case "low": L.t("snart slut", "running low")
+        default: s
+        }
+    }
+
     static func moduleTitle(_ m: Module) -> String {
         switch m.kind {
         case .indoor: L.t("Inne", "Indoor")
         case .outdoor: L.t("Ute", "Outdoor")
         case .wind: L.t("Vind", "Wind")
         case .rain: L.t("Regn", "Rain")
-        case .extraIndoor, .unknown: m.name
+        case .extraIndoor, .tuya, .unknown: m.name
         }
     }
 
@@ -82,6 +92,7 @@ enum Fmt {
         case .wind: "wind"
         case .rain: "cloud.rain"
         case .extraIndoor: "sofa"
+        case .tuya: "thermometer.medium"
         case .unknown: "sensor"
         }
     }
@@ -138,6 +149,7 @@ extension Module {
         }
 
         if let b = battery { rows.append(.init(label: L.t("Batteri", "Battery"), value: "\(b) %")) }
+        else if let b = batteryLevel { rows.append(.init(label: L.t("Batteri", "Battery"), value: Fmt.batteryLevel(b))) }
         if let r = rfStatus { rows.append(.init(label: L.t("Radiosignal", "Radio signal"), value: "\(Fmt.radio(r)) (\(r))")) }
         if let w = wifiStatus { rows.append(.init(label: "Wifi", value: "\(Fmt.wifi(w)) (\(w))")) }
         if !reachable { rows.append(.init(label: "Status", value: L.t("Nås inte", "Unreachable"))) }
